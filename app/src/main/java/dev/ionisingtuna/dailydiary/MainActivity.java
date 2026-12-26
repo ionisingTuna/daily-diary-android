@@ -51,7 +51,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int PICK_PHOTO = 71, EXPORT_DIARY = 72, PAGE_SIZE = 25;
+    private static final int PICK_PHOTO = 71, EXPORT_DIARY = 72, RESTORE_DIARY = 73, PAGE_SIZE = 25;
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final String[] PROMPTS = {
@@ -444,7 +444,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showMenu() {
-        String[] options = {"Writing prompt", "On This Day", "Rename a journal", "Export diary ZIP", "About Daily Diary"};
+        String[] options = {"Writing prompt", "On This Day", "Rename a journal", "Export diary ZIP", "Restore diary ZIP", "About Daily Diary"};
         new AlertDialog.Builder(this).setTitle("Daily Diary").setItems(options, (d, which) -> {
             switch (which) {
                 case 0 -> openPrompt();
@@ -460,7 +460,8 @@ public final class MainActivity extends Activity {
                     .setNegativeButton("Cancel", null).setPositiveButton("Choose location", (x, y) -> startActivityForResult(
                         new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
                             .putExtra(Intent.EXTRA_TITLE, "daily-diary-" + LocalDate.now() + ".zip"), EXPORT_DIARY)).show();
-                case 4 -> new AlertDialog.Builder(this).setTitle("About Daily Diary")
+                case 4 -> chooseBackup();
+                case 5 -> new AlertDialog.Builder(this).setTitle("About Daily Diary")
                     .setMessage("An independent, offline journal. Entries stay in this app’s private storage unless you choose to export them. The app doesn’t add its own encryption or screen lock. Uninstalling the app deletes the local diary.")
                     .setPositiveButton("Done", null).show();
                 default -> { }
@@ -601,6 +602,44 @@ public final class MainActivity extends Activity {
             photoJob = new PhotoJob(getApplicationContext().getContentResolver(), uri, getCacheDir());
             updatePhoto(); observePhotoJob();
         } else if (request == EXPORT_DIARY) export(uri);
+        else if (request == RESTORE_DIARY) restore(uri);
+    }
+
+    private void chooseBackup() {
+        if (!store.canRestore()) {
+            toast("Restore is only available on a new, empty diary. Nothing has changed.");
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Restore diary ZIP?")
+                .setMessage("Choose a ZIP exported by Daily Diary. Restore copies its journals, entries and photos into this empty diary.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Choose backup", (d, w) -> {
+                    try {
+                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("application/zip"), RESTORE_DIARY);
+                    } catch (android.content.ActivityNotFoundException e) { toast("No file picker is available."); }
+                }).show();
+    }
+
+    private void restore(Uri uri) {
+        var app = getApplicationContext();
+        toast("Restoring your diary…");
+        IO.execute(() -> {
+            try (var restoreStore = new DiaryStore(app);
+                 var source = app.getContentResolver().openInputStream(uri)) {
+                if (source == null) throw new java.io.IOException("No backup source");
+                int count = restoreStore.restore(source);
+                UI.post(() -> {
+                    Toast.makeText(app, count == 1 ? "Restored 1 entry." : "Restored " + count + " entries.", Toast.LENGTH_LONG).show();
+                    if (!isDestroyed() && !isFinishing() && editor == null) {
+                        filterJournal = 0; filterDate = null; anniversary = false; favorites = false; query = "";
+                        limit = PAGE_SIZE; timelineY = 0;
+                        showTimeline();
+                    }
+                });
+            } catch (Exception e) {
+                UI.post(() -> Toast.makeText(app, "Restore didn’t finish. The existing diary has not changed.", Toast.LENGTH_LONG).show());
+            }
+        });
     }
 
     private void export(Uri uri) {

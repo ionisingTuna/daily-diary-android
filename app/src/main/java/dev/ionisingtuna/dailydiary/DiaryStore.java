@@ -9,6 +9,7 @@ import android.database.sqlite.SQLiteStatement;
 import android.util.JsonWriter;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 final class DiaryStore extends SQLiteOpenHelper {
@@ -213,6 +215,52 @@ final class DiaryStore extends SQLiteOpenHelper {
                 db.setTransactionSuccessful();
             } finally { db.endTransaction(); }
         }
+    }
+
+    boolean canRestore() {
+        return emptyForRestore(getReadableDatabase());
+    }
+
+    private static boolean emptyForRestore(SQLiteDatabase db) {
+        try (Cursor c = db.rawQuery("SELECT NOT EXISTS(SELECT 1 FROM entry) AND " +
+                "(SELECT count(*) FROM journal) = 1 AND EXISTS(SELECT 1 FROM journal WHERE id=1 AND name='Personal')", null)) {
+            return c.moveToFirst() && c.getInt(0) == 1;
+        }
+    }
+
+    int restore(InputStream source) throws IOException, org.json.JSONException {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try (ZipInputStream zip = new ZipInputStream(source, StandardCharsets.UTF_8)) {
+            if (!emptyForRestore(db)) throw new IOException("This diary already has entries or custom journals");
+            db.delete("journal", null, null);
+            int count = DiaryBackup.restore(zip, new DiaryBackup.Sink() {
+                @Override public void journal(long id, String name) {
+                    ContentValues row = new ContentValues();
+                    row.put("id", id); row.put("name", name);
+                    db.insertOrThrow("journal", null, row);
+                }
+                @Override public void entry(DiaryBackup.Entry e) {
+                    ContentValues row = new ContentValues();
+                    row.put("id", e.id()); row.put("journal_id", e.journal()); row.put("day", e.date());
+                    row.put("title", e.title()); row.put("body", e.body()); row.put("tags", e.tags());
+                    row.put("favorite", e.favorite() ? 1 : 0); row.put("created_ms", e.created()); row.put("updated_ms", e.updated());
+                    db.insertOrThrow("entry", null, row);
+                }
+                @Override public void photo(long id, byte[] jpeg) {
+                    android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outWidth > 1280 || bounds.outHeight > 1280
+                            || !"image/jpeg".equals(bounds.outMimeType)) throw new IllegalArgumentException("Invalid diary photo");
+                    ContentValues row = new ContentValues();
+                    row.put("entry_id", id); row.put("jpeg", jpeg);
+                    db.insertOrThrow("photo", null, row);
+                }
+            });
+            db.setTransactionSuccessful();
+            return count;
+        } finally { db.endTransaction(); }
     }
 
     private static String photoPath(long id) { return "photos/" + id + ".jpg"; }
