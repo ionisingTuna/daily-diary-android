@@ -19,8 +19,22 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Install Android SDK packages
-        run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - name: Ensure Android SDK packages are available
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ -f "$sdk/platforms/android-35/android.jar" && -x "$sdk/build-tools/34.0.0/aapt2" ]]; then
+            exit 0
+          fi
+          manager="$(command -v sdkmanager || true)"
+          if [[ -z "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager -executable -print -quit)"
+          fi
+          if [[ -z "$manager" ]]; then
+            echo "Android SDK command-line tools were not found under $sdk." >&2
+            exit 1
+          fi
+          "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;34.0.0'
       - name: Build, test and lint
         run: ./gradlew --console=plain assembleDebug testDebugUnitTest lintDebug
       - uses: actions/upload-artifact@v4
