@@ -25,7 +25,7 @@ On Windows, use `gradlew.bat` instead of `./gradlew`. If Gradle cannot locate th
 
 The app does not request internet or broad photo-storage access. Diary entries and photos are stored in private on-device SQLite storage; there is no app-level encryption, lock, account, or sync. Photos are copied via Android’s picker, resized to at most 1,280 px on their long edge, and re-encoded as JPEG without original metadata. One photo is supported per entry.
 
-The app disables Android auto-backup and excludes app data from transfer through the backup rules. Uninstalling the app deletes its local diary. Exported ZIPs are unencrypted and can contain private material; keep them somewhere you trust. The export is for reading or processing your data outside the app; automatic re-import, Day One sync, and Day One import are not included.
+The app disables Android auto-backup and excludes app data from transfer through the backup rules. Uninstalling the app deletes its local diary. Exported ZIPs are unencrypted and can contain private material; keep them somewhere you trust. On a new, empty diary, choose **Restore diary ZIP** to restore an export made by this app. Invalid backups leave the diary unchanged. Restore does not merge into a diary with entries or custom journals. Day One import and sync are not included.
 
 ## Device smoke check
 
